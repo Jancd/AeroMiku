@@ -1,0 +1,12 @@
+[package]
+name = "aeromiku-http-flv"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aeromiku-core = { workspace = true }
+bytes = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }

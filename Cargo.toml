@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/aeromiku-core",
+    "crates/aeromiku-runtime",
+    "crates/aeromiku-codecs",
+    "crates/aeromiku-rtmp",
+    "crates/aeromiku-rtp-rtcp",
+    "crates/aeromiku-sdp",
+    "crates/aeromiku-mpegts",
+    "crates/aeromiku-remux",
+    "crates/aeromiku-http-flv",
+    "crates/aeromiku-http-ts",
+    "crates/aeromiku-hls",
+    "crates/aeromiku-rtsp",
+    "crates/aeromiku-gb28181",
+    "crates/aeromiku-control",
+    "crates/aeromiku-bin",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+aeromiku-core = { path = "crates/aeromiku-core" }
+aeromiku-runtime = { path = "crates/aeromiku-runtime" }
+aeromiku-codecs = { path = "crates/aeromiku-codecs" }
+aeromiku-rtmp = { path = "crates/aeromiku-rtmp" }
+aeromiku-rtp-rtcp = { path = "crates/aeromiku-rtp-rtcp" }
+aeromiku-sdp = { path = "crates/aeromiku-sdp" }
+aeromiku-mpegts = { path = "crates/aeromiku-mpegts" }
+aeromiku-remux = { path = "crates/aeromiku-remux" }
+aeromiku-http-flv = { path = "crates/aeromiku-http-flv" }
+aeromiku-http-ts = { path = "crates/aeromiku-http-ts" }
+aeromiku-hls = { path = "crates/aeromiku-hls" }
+aeromiku-rtsp = { path = "crates/aeromiku-rtsp" }
+aeromiku-gb28181 = { path = "crates/aeromiku-gb28181" }
+aeromiku-control = { path = "crates/aeromiku-control" }
+
+# External dependencies
+tokio = { version = "1", features = ["full"] }
+bytes = "1"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bitflags = "2"

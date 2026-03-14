@@ -1,0 +1,12 @@
+[package]
+name = "aeromiku-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bytes = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+serde = { workspace = true }
+bitflags = { workspace = true }

@@ -1,0 +1,31 @@
+[package]
+name = "aeromiku-bin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "aeromiku"
+path = "src/main.rs"
+
+[dependencies]
+aeromiku-core = { workspace = true }
+aeromiku-runtime = { workspace = true }
+aeromiku-codecs = { workspace = true }
+aeromiku-rtmp = { workspace = true }
+aeromiku-remux = { workspace = true }
+aeromiku-http-flv = { workspace = true }
+aeromiku-http-ts = { workspace = true }
+aeromiku-hls = { workspace = true }
+aeromiku-rtsp = { workspace = true }
+aeromiku-gb28181 = { workspace = true }
+aeromiku-control = { workspace = true }
+aeromiku-mpegts = { workspace = true }
+aeromiku-sdp = { workspace = true }
+aeromiku-rtp-rtcp = { workspace = true }
+
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -1,0 +1,129 @@
+// Copyright 2024, aeromiku contributors. All rights reserved.
+
+//
+// Use of this source code is governed by a MIT-style license
+// that can be found in the License file.
+
+//! AeroMiku server entry point.
+//!
+//! This binary wires together the protocol crates, runtime adapters, and
+//! control plane, then runs the main event loop.
+
+use std::env;
+use std::net::SocketAddr;
+
+use tokio::net::TcpListener;
+use tokio::signal;
+use tracing::{error, info, warn};
+
+use aeromiku_rtmp::handshake::HandshakeServer;
+use aeromiku_rtmp::chunk_reader::ChunkReader;
+
+mod config;
+
+use config::ServerConfig;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[tokio::main]
+async fn main() {
+    // Parse CLI flags
+    let args: Vec<String> = env::args().collect();
+    if args.iter().any(|a| a == "-v" || a == "--version") {
+        println!("aeromiku v{VERSION}");
+        return;
+    }
+
+    let config_path = args
+        .windows(2)
+        .find(|w| w[0] == "-c" || w[0] == "--config")
+        .map(|w| w[1].clone());
+
+    // Init logging
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .init();
+
+    // Load config
+    let config = match config_path {
+        Some(path) => match ServerConfig::load(&path) {
+            Ok(c) => c,
+            Err(e) => {
+                error!("failed to load config {path}: {e}");
+                std::process::exit(1);
+            }
+        },
+        None => ServerConfig::default(),
+    };
+
+    info!(
+        "aeromiku v{VERSION} starting, rtmp={}, httpflv={}, httpts={}",
+        config.rtmp_addr, config.httpflv_addr, config.httpts_addr
+    );
+
+    // Start RTMP listener
+    let rtmp_addr: SocketAddr = config.rtmp_addr.parse().expect("invalid rtmp_addr");
+    let rtmp_listener = TcpListener::bind(rtmp_addr)
+        .await
+        .expect("failed to bind RTMP");
+    info!("RTMP listening on {rtmp_addr}");
+
+    // Main loop
+    let shutdown = signal::ctrl_c();
+    tokio::pin!(shutdown);
+
+    loop {
+        tokio::select! {
+            result = rtmp_listener.accept() => {
+                match result {
+                    Ok((stream, peer)) => {
+                        info!("RTMP connection from {peer}");
+                        tokio::spawn(async move {
+                            if let Err(e) = handle_rtmp_connection(stream).await {
+                                warn!("RTMP session {peer} ended: {e}");
+                            }
+                        });
+                    }
+                    Err(e) => {
+                        error!("RTMP accept error: {e}");
+                    }
+                }
+            }
+            _ = &mut shutdown => {
+                info!("shutdown signal received, exiting");
+                break;
+            }
+        }
+    }
+}
+
+/// Handle a single RTMP connection: handshake, chunk parsing loop.
+async fn handle_rtmp_connection(mut stream: tokio::net::TcpStream) -> std::io::Result<()> {
+    let (mut reader, mut writer) = stream.split();
+
+    // RTMP handshake
+    let mut hs = HandshakeServer::new();
+    hs.read_c0c1(&mut reader).await?;
+    hs.write_s0s1s2(&mut writer).await?;
+    hs.read_c2(&mut reader).await?;
+    info!("RTMP handshake complete");
+
+    // Chunk parsing loop
+    let mut chunk_reader = ChunkReader::new();
+    loop {
+        let msg = match chunk_reader.read_msg(&mut reader).await {
+            Ok(Some(msg)) => msg,
+            Ok(None) => continue,
+            Err(e) => {
+                return Err(e);
+            }
+        };
+
+        // For now, log and discard. Full session management is Phase 2.
+        tracing::trace!(
+            type_id = msg.header.msg_type_id,
+            len = msg.payload.len(),
+            "RTMP message"
+        );
+    }
+}

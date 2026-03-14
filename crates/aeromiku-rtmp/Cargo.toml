@@ -1,0 +1,16 @@
+[package]
+name = "aeromiku-rtmp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aeromiku-core = { workspace = true }
+aeromiku-codecs = { workspace = true }
+bytes = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
