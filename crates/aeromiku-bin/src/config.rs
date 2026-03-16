@@ -2,6 +2,8 @@
 
 use serde::Deserialize;
 
+use aeromiku_control::routing::ApiRoutingConfig;
+
 /// Top-level server configuration.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ServerConfig {
@@ -32,6 +34,10 @@ pub struct ServerConfig {
     /// GOP cache size (number of GOPs to buffer for new subscribers).
     #[serde(default = "default_gop_num")]
     pub gop_num: usize,
+
+    /// API routing configuration (path overrides, legacy toggle).
+    #[serde(default)]
+    pub api_routing: ApiRoutingConfig,
 }
 
 impl Default for ServerConfig {
@@ -44,6 +50,7 @@ impl Default for ServerConfig {
             rtsp_addr: default_rtsp_addr(),
             api_addr: default_api_addr(),
             gop_num: default_gop_num(),
+            api_routing: ApiRoutingConfig::default(),
         }
     }
 }

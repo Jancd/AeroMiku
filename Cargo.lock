@@ -58,6 +58,7 @@ dependencies = [
  "bitflags",
  "bytes",
  "serde",
+ "serde_json",
  "thiserror",
  "tracing",
 ]

@@ -170,57 +170,67 @@ access only.
 
 ## 8. HTTP API Usage
 
-### List all active streams
+### List all active channels (v1)
 
 ```bash
-curl -s http://127.0.0.1:8084/api/stat/all_group | jq .
+curl -s http://127.0.0.1:8084/v1/channels | jq .
 ```
 
-### Query a specific stream
+### Get a specific channel
 
 ```bash
-curl -s 'http://127.0.0.1:8084/api/stat/group?stream_name=demo' | jq .
+curl -s http://127.0.0.1:8084/v1/channels/live%2Fdemo | jq .
 ```
 
 ### Get server info
 
 ```bash
-curl -s http://127.0.0.1:8084/api/stat/aero_info | jq .
+curl -s http://127.0.0.1:8084/v1/serverInfo | jq .
 ```
 
-### Pull a remote RTMP stream
+### Create a relay pull event
 
 ```bash
-curl -X POST http://127.0.0.1:8084/api/ctrl/start_relay_pull \
+curl -X POST http://127.0.0.1:8084/v1/channels/live%2Fsource/events \
   -H 'Content-Type: application/json' \
-  -d '{"url": "rtmp://remote-server/live/source", "pull_retry_num": 3}'
+  -d '{
+    "eventType": "RELAY_PULL",
+    "config": {
+      "relayPull": {
+        "url": "rtmp://remote-server/live/source",
+        "pullRetryNum": 3
+      }
+    }
+  }'
 ```
 
-This makes AeroMiku connect to the remote server, pull the stream, and make it
-available locally under the same stream name.
-
-### Stop a relay pull
+### Delete a relay pull event
 
 ```bash
-curl -X POST http://127.0.0.1:8084/api/ctrl/stop_relay_pull \
-  -H 'Content-Type: application/json' \
-  -d '{"stream_name": "source"}'
+curl -X DELETE http://127.0.0.1:8084/v1/channels/live%2Fsource/events/evt-1
 ```
 
-### Kick a subscriber
+### Kick a subscriber session
 
 ```bash
-curl -X POST http://127.0.0.1:8084/api/ctrl/kick_session \
-  -H 'Content-Type: application/json' \
-  -d '{"stream_name": "demo", "session_id": "FLVSUB3"}'
+curl -X DELETE http://127.0.0.1:8084/v1/channels/live%2Fdemo/sessions/FLVSUB3
 ```
 
-### Start a GB28181 RTP receiver
+### Create an RTP publisher event (GB28181)
 
 ```bash
-curl -X POST http://127.0.0.1:8084/api/ctrl/start_rtp_pub \
+curl -X POST http://127.0.0.1:8084/v1/channels/live%2Fcamera01/events \
   -H 'Content-Type: application/json' \
-  -d '{"stream_name": "camera01", "port": 30000, "timeout_ms": 10000, "is_tcp": false}'
+  -d '{
+    "eventType": "RTP_PUBLISHER",
+    "config": {
+      "rtpPublisher": {
+        "port": 30000,
+        "timeoutMs": 10000,
+        "isTcp": false
+      }
+    }
+  }'
 ```
 
 ## 9. Web Player Integration
@@ -417,14 +427,21 @@ ffmpeg -i http://127.0.0.1:8082/live/demo.ts -c copy output.ts
 
 ## 12. Relay Between Servers
 
-Use the control API to pull streams from a remote AeroMiku (or any RTMP server)
+Use the v1 API to pull streams from a remote AeroMiku (or any RTMP server)
 and redistribute locally:
 
 ```bash
-# Pull from a remote server
-curl -X POST http://127.0.0.1:8084/api/ctrl/start_relay_pull \
+# Pull from a remote server (v1 API)
+curl -X POST http://127.0.0.1:8084/v1/channels/live%2Fsource/events \
   -H 'Content-Type: application/json' \
-  -d '{"url": "rtmp://remote-host:1935/live/source"}'
+  -d '{
+    "eventType": "RELAY_PULL",
+    "config": {
+      "relayPull": {
+        "url": "rtmp://remote-host:1935/live/source"
+      }
+    }
+  }'
 
 # The stream is now available locally:
 ffplay http://127.0.0.1:8080/live/source.flv
@@ -432,7 +449,7 @@ ffplay http://127.0.0.1:8080/live/source.flv
 
 ## 13. Monitoring Script
 
-A simple shell script to periodically check stream status:
+A simple shell script to periodically check stream status using the v1 API:
 
 ```bash
 #!/bin/bash
@@ -440,13 +457,51 @@ API="http://127.0.0.1:8084"
 
 while true; do
   echo "=== $(date) ==="
-  curl -s "$API/api/stat/all_group" | jq -r '
-    .data[]? |
-    "\(.app_name)/\(.stream_name) " +
-    "video=\(.video_codec) audio=\(.audio_codec) " +
-    "subs=\(.stat_subs | length)"
+  curl -s "$API/v1/channels" | jq -r '
+    .items[]? |
+    "\(.appName)/\(.streamName) " +
+    "video=\(.videoCodec // "n/a") audio=\(.audioCodec // "n/a") " +
+    "state=\(.state)"
   '
   echo
   sleep 5
 done
+```
+
+## 14. Vision AI API Usage (Preview)
+
+All Vision AI endpoints currently return `501 UNIMPLEMENTED`. These examples
+show the expected request format for when the feature is implemented.
+
+### List streams
+
+```bash
+curl -s http://127.0.0.1:8084/v1/visionai/streams | jq .
+```
+
+### Create a stream
+
+```bash
+curl -X POST http://127.0.0.1:8084/v1/visionai/streams \
+  -H 'Content-Type: application/json' \
+  -d '{"displayName": "Camera Feed 1", "labels": {"location": "entrance"}}'
+```
+
+### Create an analysis
+
+```bash
+curl -X POST http://127.0.0.1:8084/v1/visionai/analyses \
+  -H 'Content-Type: application/json' \
+  -d '{"displayName": "Person Detection Pipeline"}'
+```
+
+### Create a process (run an analysis)
+
+```bash
+curl -X POST http://127.0.0.1:8084/v1/visionai/processes \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "displayName": "Run Person Detection",
+    "analysis": "visionai/analyses/person-detection"
+  }'
 ```

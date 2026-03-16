@@ -10,7 +10,9 @@ crates.
 - [Quick Start](#quick-start)
 - [Configuration](#configuration)
 - [Supported Protocols](#supported-protocols)
-- [HTTP Control API](#http-control-api)
+- [API v1 (Resource-Oriented)](#api-v1-resource-oriented)
+- [Vision AI API (Preview)](#vision-ai-api-preview)
+- [Configurable API Routing](#configurable-api-routing)
 - [Authentication](#authentication)
 - [Architecture Overview](#architecture-overview)
 - [Crate Map](#crate-map)
@@ -77,7 +79,10 @@ omitted.
   "hls_addr":     "0.0.0.0:8083",
   "rtsp_addr":    "0.0.0.0:5544",
   "api_addr":     "0.0.0.0:8084",
-  "gop_num":      2
+  "gop_num":      2,
+  "api_routing": {
+    "overrides": {}
+  }
 }
 ```
 
@@ -90,6 +95,7 @@ omitted.
 | `rtsp_addr` | `0.0.0.0:5544` | RTSP listen address |
 | `api_addr` | `0.0.0.0:8084` | HTTP control API listen address |
 | `gop_num` | `2` | Number of GOPs to cache for new subscribers |
+| `api_routing.overrides` | `{}` | Map of logical route name to custom path (see [Configurable API Routing](#configurable-api-routing)) |
 
 ### GOP Cache
 
@@ -147,103 +153,236 @@ is a good balance between startup latency and memory usage.
   camera integration. Receives RTP streams containing PS (Program Stream)
   containers and extracts elementary audio/video.
 
-## HTTP Control API
+## API v1 (Resource-Oriented)
 
-The control API runs on port 8084 by default.
+The new API follows Google Cloud API design conventions. It runs on port 8084
+by default. All responses use **camelCase** JSON. Errors follow the standard
+`{ "error": { "code", "message", "status" } }` envelope.
 
-### Query stream status
+### Resource hierarchy
 
 ```
-GET /api/stat/group?stream_name=stream1
+/v1/channels/{channelId}
+  /inputs/{inputId}
+  /sessions/{sessionId}
+  /events/{eventId}
+/v1/serverInfo
+```
+
+### Channels
+
+Channels map to stream groups (identified by `app_name/stream_name`).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/v1/channels` | List all channels |
+| GET | `/v1/channels/{channelId}` | Get a single channel |
+| POST | `/v1/channels` | Create a channel |
+| PATCH | `/v1/channels/{channelId}` | Update a channel |
+| DELETE | `/v1/channels/{channelId}` | Delete a channel |
+
+#### List channels
+
+```
+GET /v1/channels?pageSize=20&pageToken=&filter=&orderBy=
 ```
 
 Response:
 
 ```json
 {
-  "error_code": 0,
-  "desp": "succ",
-  "data": {
-    "stream_name": "stream1",
-    "app_name": "live",
-    "audio_codec": "AAC",
-    "video_codec": "H264",
-    "video_width": 1920,
-    "video_height": 1080,
-    "stat_pub": {
-      "session_id": "RTMPPUBSUB1",
-      "protocol": "RTMP",
-      "remote_addr": "192.168.1.5:52301",
-      "read_bytes_sum": 1048576,
-      "bitrate_kbits": 2500
-    },
-    "stat_subs": []
-  }
+  "items": [
+    {
+      "name": "channels/live/stream1",
+      "appName": "live",
+      "streamName": "stream1",
+      "state": "STREAMING",
+      "audioCodec": "AAC",
+      "videoCodec": "H264",
+      "resolution": "1920x1080"
+    }
+  ],
+  "nextPageToken": null,
+  "totalSize": 1
 }
 ```
 
-### List all streams
+#### Get a channel
 
 ```
-GET /api/stat/all_group
+GET /v1/channels/live%2Fstream1
 ```
 
 ### Server info
 
 ```
-GET /api/stat/aero_info
+GET /v1/serverInfo
 ```
 
-### Start a relay pull
+Response:
 
-Pull a remote RTMP stream into the server:
-
-```
-POST /api/ctrl/start_relay_pull
-Content-Type: application/json
-
+```json
 {
-  "url": "rtmp://remote-server/live/source",
-  "pull_retry_num": 3
+  "serverId": "aeromiku-01",
+  "binaryInfo": "aeromiku v0.1.0",
+  "version": "0.1.0",
+  "apiVersion": "v1",
+  "notifyVersion": "v1",
+  "startTime": "2024-01-15T10:00:00Z",
+  "uptimeSeconds": 3600
 }
 ```
 
-### Stop a relay pull
+### Inputs (publisher sessions on a channel)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/v1/channels/{channelId}/inputs` | List inputs |
+| GET | `/v1/channels/{channelId}/inputs/{inputId}` | Get an input |
+
+### Sessions (subscriber/publisher sessions on a channel)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/v1/channels/{channelId}/sessions` | List sessions |
+| GET | `/v1/channels/{channelId}/sessions/{sessionId}` | Get a session |
+| DELETE | `/v1/channels/{channelId}/sessions/{sessionId}` | Kick a session |
+
+### Events (relay pull, RTP publisher)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/v1/channels/{channelId}/events` | List events |
+| GET | `/v1/channels/{channelId}/events/{eventId}` | Get an event |
+| POST | `/v1/channels/{channelId}/events` | Create an event |
+| DELETE | `/v1/channels/{channelId}/events/{eventId}` | Delete an event |
+
+#### Create a relay pull event
 
 ```
-POST /api/ctrl/stop_relay_pull
+POST /v1/channels/live%2Fsource/events
 Content-Type: application/json
 
 {
-  "stream_name": "source"
+  "eventType": "RELAY_PULL",
+  "config": {
+    "relayPull": {
+      "url": "rtmp://remote-server/live/source",
+      "pullRetryNum": 3
+    }
+  }
 }
 ```
 
-### Kick a session
+#### Create an RTP publisher event
 
 ```
-POST /api/ctrl/kick_session
+POST /v1/channels/live%2Fcamera01/events
 Content-Type: application/json
 
 {
-  "stream_name": "stream1",
-  "session_id": "FLVSUB3"
+  "eventType": "RTP_PUBLISHER",
+  "config": {
+    "rtpPublisher": {
+      "port": 30000,
+      "timeoutMs": 10000,
+      "isTcp": false
+    }
+  }
 }
 ```
 
-### Start an RTP publisher (GB28181)
+### Error responses
 
-```
-POST /api/ctrl/start_rtp_pub
-Content-Type: application/json
+All errors follow this format:
 
+```json
 {
-  "stream_name": "camera01",
-  "port": 30000,
-  "timeout_ms": 10000,
-  "is_tcp": false
+  "error": {
+    "code": 404,
+    "message": "channel not found: live/stream1",
+    "status": "NOT_FOUND",
+    "details": []
+  }
 }
 ```
+
+| Status | Code | Meaning |
+|--------|------|---------|
+| `INVALID_ARGUMENT` | 400 | Bad request parameters |
+| `PERMISSION_DENIED` | 403 | Authentication failure |
+| `NOT_FOUND` | 404 | Resource does not exist |
+| `ALREADY_EXISTS` | 409 | Duplicate resource |
+| `INTERNAL` | 500 | Server-side error |
+| `UNIMPLEMENTED` | 501 | Endpoint not yet implemented |
+
+## Vision AI API (Preview)
+
+The Vision AI API provides stub endpoints for video analytics, modelled after
+Google Vertex AI Vision. All handlers currently return `501 UNIMPLEMENTED`.
+
+### Resource hierarchy
+
+```
+/v1/visionai/streams/{streamId}
+  /events/{eventId}
+  /series
+/v1/visionai/analyses/{analysisId}
+/v1/visionai/operators/{operatorId}
+/v1/visionai/processes/{processId}
+```
+
+| Resource | List | Get | Create | Update | Delete |
+|----------|------|-----|--------|--------|--------|
+| Streams | GET `/v1/visionai/streams` | GET `.../streams/{id}` | POST `.../streams` | PATCH `.../streams/{id}` | DELETE `.../streams/{id}` |
+| Events | GET `.../streams/{id}/events` | GET `.../events/{id}` | POST `.../events` | - | DELETE `.../events/{id}` |
+| Series | GET `.../streams/{id}/series` | - | - | - | - |
+| Analyses | GET `/v1/visionai/analyses` | GET `.../analyses/{id}` | POST `.../analyses` | PATCH `.../analyses/{id}` | DELETE `.../analyses/{id}` |
+| Operators | GET `/v1/visionai/operators` | GET `.../operators/{id}` | POST `.../operators` | - | DELETE `.../operators/{id}` |
+| Processes | GET `/v1/visionai/processes` | GET `.../processes/{id}` | POST `.../processes` | - | DELETE `.../processes/{id}` |
+
+## Configurable API Routing
+
+API routes can be customized via the `api_routing` config section. Each route
+has a logical name (e.g. `livestream.channels.list`) and a default path. You
+can override any path:
+
+```json
+{
+  "api_routing": {
+    "overrides": {
+      "livestream.channels.list": "/api/v2/streams",
+      "livestream.channels.get": "/api/v2/streams/{channelId}"
+    }
+  }
+}
+```
+
+### Full route table
+
+| Logical name | Method | Default path |
+|--------------|--------|--------------|
+| `livestream.channels.list` | GET | `/v1/channels` |
+| `livestream.channels.get` | GET | `/v1/channels/{channelId}` |
+| `livestream.channels.create` | POST | `/v1/channels` |
+| `livestream.channels.update` | PATCH | `/v1/channels/{channelId}` |
+| `livestream.channels.delete` | DELETE | `/v1/channels/{channelId}` |
+| `livestream.server_info.get` | GET | `/v1/serverInfo` |
+| `livestream.inputs.list` | GET | `/v1/channels/{channelId}/inputs` |
+| `livestream.inputs.get` | GET | `/v1/channels/{channelId}/inputs/{inputId}` |
+| `livestream.sessions.list` | GET | `/v1/channels/{channelId}/sessions` |
+| `livestream.sessions.get` | GET | `/v1/channels/{channelId}/sessions/{sessionId}` |
+| `livestream.sessions.delete` | DELETE | `/v1/channels/{channelId}/sessions/{sessionId}` |
+| `livestream.events.list` | GET | `/v1/channels/{channelId}/events` |
+| `livestream.events.get` | GET | `/v1/channels/{channelId}/events/{eventId}` |
+| `livestream.events.create` | POST | `/v1/channels/{channelId}/events` |
+| `livestream.events.delete` | DELETE | `/v1/channels/{channelId}/events/{eventId}` |
+| `visionai.streams.*` | various | `/v1/visionai/streams/...` |
+| `visionai.events.*` | various | `/v1/visionai/streams/{streamId}/events/...` |
+| `visionai.series.list` | GET | `/v1/visionai/streams/{streamId}/series` |
+| `visionai.analyses.*` | various | `/v1/visionai/analyses/...` |
+| `visionai.operators.*` | various | `/v1/visionai/operators/...` |
+| `visionai.processes.*` | various | `/v1/visionai/processes/...` |
 
 ## Authentication
 

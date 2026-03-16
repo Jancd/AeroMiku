@@ -18,6 +18,8 @@ use tracing::{error, info, warn};
 
 use aeromiku_rtmp::handshake::HandshakeServer;
 use aeromiku_rtmp::chunk_reader::ChunkReader;
+use aeromiku_control::routing::RouteRegistry;
+use aeromiku_control::api::ApiHandler;
 
 mod config;
 
@@ -55,6 +57,10 @@ async fn main() {
         },
         None => ServerConfig::default(),
     };
+
+    // Build API routing & handler
+    let route_registry = RouteRegistry::build(&config.api_routing);
+    let _api_handler = ApiHandler::new(route_registry);
 
     info!(
         "aeromiku v{VERSION} starting, rtmp={}, httpflv={}, httpts={}",
