@@ -61,6 +61,7 @@ pub trait GroupRegistry: Send + Sync {
     fn get_or_create(&self, stream: &StreamId) -> (Arc<dyn Group>, bool);
     fn get(&self, stream: &StreamId) -> Option<Arc<dyn Group>>;
     fn remove_if(&self, f: &mut dyn FnMut(&Arc<dyn Group>) -> bool);
+    fn for_each(&self, f: &mut dyn FnMut(&Arc<dyn Group>));
     fn len(&self) -> usize;
     fn is_empty(&self) -> bool {
         self.len() == 0

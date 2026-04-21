@@ -11,19 +11,23 @@
 
 use std::env;
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use tokio::net::TcpListener;
 use tokio::signal;
 use tracing::{error, info, warn};
 
+use aeromiku_core::model::AeroInfo;
 use aeromiku_rtmp::handshake::HandshakeServer;
 use aeromiku_rtmp::chunk_reader::ChunkReader;
 use aeromiku_control::routing::RouteRegistry;
 use aeromiku_control::api::ApiHandler;
 
 mod config;
+mod group_registry;
 
 use config::ServerConfig;
+use group_registry::InMemoryGroupRegistry;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -60,7 +64,16 @@ async fn main() {
 
     // Build API routing & handler
     let route_registry = RouteRegistry::build(&config.api_routing);
-    let _api_handler = ApiHandler::new(route_registry);
+    let groups = Arc::new(InMemoryGroupRegistry::new());
+    let aero_info = Arc::new(AeroInfo {
+        server_id: "aeromiku-1".to_owned(),
+        bin_info: format!("aeromiku v{VERSION}"),
+        aero_version: VERSION.to_owned(),
+        api_version: "v1".to_owned(),
+        notify_version: "v1".to_owned(),
+        start_time: String::new(),
+    });
+    let _api_handler = ApiHandler::new(route_registry, groups, aero_info);
 
     info!(
         "aeromiku v{VERSION} starting, rtmp={}, httpflv={}, httpts={}",

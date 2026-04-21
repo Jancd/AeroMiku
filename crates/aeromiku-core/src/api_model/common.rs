@@ -51,6 +51,20 @@ impl<T: Serialize> ListResponse<T> {
             total_size: Some(total),
         }
     }
+
+    /// Build a response from a full result set, applying `page_size` truncation
+    /// while preserving the true `total_size`.
+    pub fn paginate(mut items: Vec<T>, page_size: Option<u32>) -> Self {
+        let total = items.len() as u32;
+        if let Some(ps) = page_size {
+            items.truncate(ps as usize);
+        }
+        Self {
+            items,
+            next_page_token: None,
+            total_size: Some(total),
+        }
+    }
 }
 
 /// Long-running operation (simplified; no real LRO infra yet).
