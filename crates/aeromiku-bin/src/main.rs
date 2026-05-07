@@ -10,6 +10,7 @@
 //! control plane, then runs the main event loop.
 
 use std::env;
+use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -17,11 +18,11 @@ use tokio::net::TcpListener;
 use tokio::signal;
 use tracing::{error, info, warn};
 
-use aeromiku_core::model::AeroInfo;
-use aeromiku_rtmp::handshake::HandshakeServer;
-use aeromiku_rtmp::chunk_reader::ChunkReader;
-use aeromiku_control::routing::RouteRegistry;
 use aeromiku_control::api::ApiHandler;
+use aeromiku_control::routing::RouteRegistry;
+use aeromiku_core::model::AeroInfo;
+use aeromiku_rtmp::chunk_reader::ChunkReader;
+use aeromiku_rtmp::handshake::HandshakeServer;
 
 mod config;
 mod group_registry;
@@ -33,11 +34,18 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[tokio::main]
 async fn main() {
+    if let Err(e) = run().await {
+        error!("{e}");
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> io::Result<()> {
     // Parse CLI flags
     let args: Vec<String> = env::args().collect();
     if args.iter().any(|a| a == "-v" || a == "--version") {
         println!("aeromiku v{VERSION}");
-        return;
+        return Ok(());
     }
 
     let config_path = args
@@ -55,8 +63,10 @@ async fn main() {
         Some(path) => match ServerConfig::load(&path) {
             Ok(c) => c,
             Err(e) => {
-                error!("failed to load config {path}: {e}");
-                std::process::exit(1);
+                return Err(io::Error::new(
+                    e.kind(),
+                    format!("failed to load config {path}: {e}"),
+                ));
             }
         },
         None => ServerConfig::default(),
@@ -81,10 +91,13 @@ async fn main() {
     );
 
     // Start RTMP listener
-    let rtmp_addr: SocketAddr = config.rtmp_addr.parse().expect("invalid rtmp_addr");
-    let rtmp_listener = TcpListener::bind(rtmp_addr)
-        .await
-        .expect("failed to bind RTMP");
+    let rtmp_addr = parse_socket_addr("rtmp_addr", &config.rtmp_addr)?;
+    let rtmp_listener = TcpListener::bind(rtmp_addr).await.map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("failed to bind RTMP listener at {rtmp_addr}: {e}"),
+        )
+    })?;
     info!("RTMP listening on {rtmp_addr}");
 
     // Main loop
@@ -114,6 +127,17 @@ async fn main() {
             }
         }
     }
+
+    Ok(())
+}
+
+fn parse_socket_addr(name: &str, value: &str) -> io::Result<SocketAddr> {
+    value.parse().map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("invalid {name} '{value}': {e}"),
+        )
+    })
 }
 
 /// Handle a single RTMP connection: handshake, chunk parsing loop.
@@ -144,5 +168,24 @@ async fn handle_rtmp_connection(mut stream: tokio::net::TcpStream) -> std::io::R
             len = msg.payload.len(),
             "RTMP message"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_socket_addr;
+
+    #[test]
+    fn parse_socket_addr_accepts_valid_addr() {
+        let addr = parse_socket_addr("rtmp_addr", "127.0.0.1:1935").unwrap();
+        assert_eq!(addr.port(), 1935);
+    }
+
+    #[test]
+    fn parse_socket_addr_reports_field_and_value() {
+        let err = parse_socket_addr("rtmp_addr", "not-an-address").unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("rtmp_addr"));
+        assert!(msg.contains("not-an-address"));
     }
 }

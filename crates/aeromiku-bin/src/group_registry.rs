@@ -6,7 +6,7 @@
 //! Phase 2 when the protocol crates drive actual stream sessions.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use aeromiku_core::error::CoreResult;
 use aeromiku_core::model::{StatGroup, StreamId};
@@ -67,6 +67,12 @@ impl InMemoryGroupRegistry {
             groups: Mutex::new(HashMap::new()),
         }
     }
+
+    fn groups(&self) -> MutexGuard<'_, HashMap<StreamId, Arc<dyn Group>>> {
+        self.groups
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
 impl std::fmt::Debug for InMemoryGroupRegistry {
@@ -77,7 +83,7 @@ impl std::fmt::Debug for InMemoryGroupRegistry {
 
 impl GroupRegistry for InMemoryGroupRegistry {
     fn get_or_create(&self, stream: &StreamId) -> (Arc<dyn Group>, bool) {
-        let mut map = self.groups.lock().unwrap();
+        let mut map = self.groups();
         if let Some(g) = map.get(stream) {
             return (Arc::clone(g), false);
         }
@@ -89,23 +95,98 @@ impl GroupRegistry for InMemoryGroupRegistry {
     }
 
     fn get(&self, stream: &StreamId) -> Option<Arc<dyn Group>> {
-        let map = self.groups.lock().unwrap();
+        let map = self.groups();
         map.get(stream).cloned()
     }
 
     fn remove_if(&self, f: &mut dyn FnMut(&Arc<dyn Group>) -> bool) {
-        let mut map = self.groups.lock().unwrap();
-        map.retain(|_, g| !f(g));
+        let snapshot: Vec<(StreamId, Arc<dyn Group>)> = {
+            let map = self.groups();
+            map.iter()
+                .map(|(stream, group)| (stream.clone(), Arc::clone(group)))
+                .collect()
+        };
+        let removals: Vec<(StreamId, Arc<dyn Group>)> =
+            snapshot.into_iter().filter(|(_, group)| f(group)).collect();
+
+        if removals.is_empty() {
+            return;
+        }
+
+        let mut map = self.groups();
+        for (stream, group) in removals {
+            if map
+                .get(&stream)
+                .is_some_and(|current| Arc::ptr_eq(current, &group))
+            {
+                map.remove(&stream);
+            }
+        }
     }
 
     fn for_each(&self, f: &mut dyn FnMut(&Arc<dyn Group>)) {
-        let map = self.groups.lock().unwrap();
-        for g in map.values() {
-            f(g);
+        let groups: Vec<Arc<dyn Group>> = {
+            let map = self.groups();
+            map.values().cloned().collect()
+        };
+        for group in groups {
+            f(&group);
         }
     }
 
     fn len(&self) -> usize {
-        self.groups.lock().unwrap().len()
+        self.groups().len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static PANIC_HOOK_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn for_each_allows_reading_registry_inside_callback() {
+        let registry = InMemoryGroupRegistry::new();
+        registry.get_or_create(&StreamId::new("live", "stream"));
+
+        let mut seen_len = 0;
+        registry.for_each(&mut |_| {
+            seen_len = registry.len();
+        });
+
+        assert_eq!(seen_len, 1);
+    }
+
+    #[test]
+    fn remove_if_allows_reading_registry_inside_callback() {
+        let registry = InMemoryGroupRegistry::new();
+        registry.get_or_create(&StreamId::new("live", "stream"));
+
+        registry.remove_if(&mut |_| registry.len() == 1);
+
+        assert_eq!(registry.len(), 0);
+    }
+
+    #[test]
+    fn registry_recovers_after_poisoned_lock() {
+        let registry = Arc::new(InMemoryGroupRegistry::new());
+        registry.get_or_create(&StreamId::new("live", "stream"));
+
+        let _hook_guard = PANIC_HOOK_LOCK.lock().unwrap();
+        let default_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+
+        let poisoned = Arc::clone(&registry);
+        let result = std::thread::spawn(move || {
+            let _guard = poisoned.groups.lock().unwrap();
+            panic!("poison registry lock");
+        })
+        .join();
+        std::panic::set_hook(default_hook);
+
+        assert!(result.is_err());
+        assert_eq!(registry.len(), 1);
+        assert!(registry.get(&StreamId::new("live", "stream")).is_some());
     }
 }
